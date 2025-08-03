@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>インタラクティブ曲線エディタ (連結車両モデル改良版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            overscroll-behavior: none;
+        }
+        .touch-action-none {
+            touch-action: none;
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #1f2937; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #4a5568; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #718096; }
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+        input[type=number] { -moz-appearance: textfield; }
+        .toggle-checkbox:checked { right: 0; border-color: #4f46e5; }
+        .toggle-checkbox:checked + .toggle-label { background-color: #4f46e5; }
+        .toggle-checkbox:disabled + .toggle-label { background-color: #4b5563; cursor: not-allowed; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 flex flex-col lg:flex-row h-screen">
+
+    <!-- コントロールパネル -->
+    <div class="w-full lg:w-80 bg-gray-800 p-4 lg:p-6 shadow-lg flex-shrink-0 flex flex-col h-1/2 lg:h-full">
+        <h1 class="text-2xl font-bold text-white mb-6 flex-shrink-0">曲線エディタ</h1>
+
+        <div class="flex-grow overflow-y-auto custom-scrollbar pr-2">
+            <div id="editor-controls" class="space-y-6">
+                <!-- 曲線管理 -->
+                <div class="border-b border-gray-700 pb-6">
+                    <h2 class="text-lg font-semibold text-white mb-3">曲線リスト (操作点P1-P4)</h2>
+                    <div id="curveList" class="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-2"></div>
+                    <div class="grid grid-cols-2 gap-2 mt-3">
+                        <button id="addCurveBtn" class="bg-green-600 hover:bg-green-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">曲線を追加</button>
+                        <button id="removeCurveBtn" class="bg-red-700 hover:bg-red-600 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">曲線を削除</button>
+                    </div>
+                    <button id="syncCurvesBtn" class="w-full bg-yellow-600 hover:bg-yellow-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200 mt-2">全曲線を曲線1に同期</button>
+                    <button id="syncDeformationBtn" class="w-full bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200 mt-2">変形条件を同期</button>
+                </div>
+
+                <!-- 経路変形セクション -->
+                <div id="deformationContainer" class="border-b border-gray-700 pb-6">
+                    <h2 class="text-lg font-semibold text-white mb-3">経路変形</h2>
+                    <div class="space-y-3">
+                        <div>
+                            <label for="saSlider" class="block text-sm font-medium text-gray-400">開始点 (sa): <span id="saLabel">20</span>%</label>
+                            <input id="saSlider" type="range" min="0" max="100" value="20" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                        <div>
+                            <label for="sbSlider" class="block text-sm font-medium text-gray-400">ピーク点 (sb): <span id="sbLabel">50</span>%</label>
+                            <input id="sbSlider" type="range" min="0" max="100" value="50" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                        <div>
+                            <label for="scSlider" class="block text-sm font-medium text-gray-400">終了点 (sc): <span id="scLabel">80</span>%</label>
+                            <input id="scSlider" type="range" min="0" max="100" value="80" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                        <div>
+                            <label for="ddmSlider" class="block text-sm font-medium text-gray-400">最大変形量 (ddm): <span id="ddmLabel">0.5</span></label>
+                            <input id="ddmSlider" type="range" min="-2" max="2" value="0.5" step="0.1" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 曲線タイプの選択 -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-400 mb-2">元の曲線のタイプ</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="bezierBtn" class="px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">ベジェ</button>
+                        <button id="bsplineBtn" class="px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">B-スプライン</button>
+                    </div>
+                </div>
+
+                <!-- 制御点の操作 -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-400 mb-2">制御点 (<span id="pointCount">4</span>)</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="addPointBtn" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">追加</button>
+                        <button id="removePointBtn" class="bg-red-600 hover:bg-red-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">削除</button>
+                    </div>
+                </div>
+                
+                <div id="pointCoordsContainer" class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-2"></div>
+
+                <div id="bsplineDegreeContainer" class="hidden">
+                    <label for="degreeSlider" class="block text-sm font-medium text-gray-400 mb-2">B-スプライン次数 (k): <span id="degreeLabel">3</span></label>
+                    <input id="degreeSlider" type="range" min="2" max="5" value="3" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+                
+                <!-- 障害物セクション -->
+                <div class="border-t border-gray-700 pt-6">
+                    <h2 class="text-lg font-semibold text-white mb-3">障害物</h2>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button id="addEllipseBtn" class="bg-gray-600 hover:bg-gray-500 text-white py-2 text-sm rounded-md">楕円を追加</button>
+                        <button id="addQuadBtn" class="bg-gray-600 hover:bg-gray-500 text-white py-2 text-sm rounded-md">四角を追加</button>
+                        <button id="addTriangleBtn" class="bg-gray-600 hover:bg-gray-500 text-white py-2 text-sm rounded-md">三角を追加</button>
+                    </div>
+                    <div id="obstacleList" class="space-y-2 mt-3 max-h-40 overflow-y-auto custom-scrollbar pr-2"></div>
+                    <div id="activeObstacleControls" class="mt-3 space-y-2 hidden">
+                        <!-- 障害物コントロールが動的に挿入される -->
+                    </div>
+                </div>
+            </div>
+            
+            <!-- シミュレーションコントロール -->
+            <div id="simulation-controls" class="hidden space-y-6">
+                 <div class="border-b border-gray-700 pb-6">
+                    <h2 class="text-lg font-semibold text-white mb-3">シミュレーション</h2>
+                    <div>
+                        <label for="progressSlider" class="block text-sm font-medium text-gray-400">追従進捗: <span id="progressLabel">10</span>%</label>
+                        <input id="progressSlider" type="range" min="0" max="1000" value="100" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer mt-2">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 表示設定 -->
+            <div class="border-t border-gray-700 pt-6">
+                <h2 class="text-lg font-semibold text-white mb-3">表示設定</h2>
+                <div class="flex items-center justify-between">
+                    <label for="simulationModeToggle" class="text-sm font-medium text-gray-400 cursor-pointer">追従操作モード</label>
+                    <div class="relative inline-block w-10 mr-2 align-middle select-none">
+                        <input type="checkbox" name="toggle" id="simulationModeToggle" class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                        <label for="simulationModeToggle" class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-600 cursor-pointer"></label>
+                    </div>
+                </div>
+                <div class="flex items-center justify-between mt-2">
+                    <label for="showControlsToggle" class="text-sm font-medium text-gray-400 cursor-pointer">制御点を表示</label>
+                    <div class="relative inline-block w-10 mr-2 align-middle select-none">
+                        <input type="checkbox" name="toggle" id="showControlsToggle" class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                        <label for="showControlsToggle" class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-600 cursor-pointer"></label>
+                    </div>
+                </div>
+                <div class="flex items-center justify-between mt-2">
+                    <label for="showDeformationPointsToggle" class="text-sm font-medium text-gray-400 cursor-pointer">変形点を表示</label>
+                    <div class="relative inline-block w-10 mr-2 align-middle select-none">
+                        <input type="checkbox" name="toggle" id="showDeformationPointsToggle" class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                        <label for="showDeformationPointsToggle" class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-600 cursor-pointer"></label>
+                    </div>
+                </div>
+                <div class="flex items-center justify-between mt-2">
+                    <label for="showDeformedOnlyToggle" class="text-sm font-medium text-gray-400 cursor-pointer">変形後の曲線のみ表示</label>
+                    <div class="relative inline-block w-10 mr-2 align-middle select-none">
+                        <input type="checkbox" name="toggle" id="showDeformedOnlyToggle" class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                        <label for="showDeformedOnlyToggle" class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-600 cursor-pointer"></label>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- ファイル操作セクション -->
+            <div class="border-t border-gray-700 pt-6">
+                <h2 class="text-lg font-semibold text-white mb-3">ファイル操作</h2>
+                <div class="grid grid-cols-2 gap-2">
+                    <button id="saveBtn" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200">状態を保存</button>
+                    <label for="loadFile" class="bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200 text-center cursor-pointer">状態を読み込む</label>
+                    <input type="file" id="loadFile" class="hidden" accept=".json">
+                </div>
+            </div>
+
+            <div>
+                 <button id="resetBtn" class="w-full bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200 mt-4">リセット</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- キャンバスエリア -->
+    <div class="flex-grow flex items-center justify-center p-2 lg:p-4 bg-gray-900 h-1/2 lg:h-full">
+        <canvas id="curveCanvas" class="w-full h-full bg-gray-800 rounded-lg shadow-inner touch-action-none"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('curveCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // --- ビューポートの状態管理 ---
+        let view = { scale: 50, panX: 3, panY: 3 };
+        
+        // UI elements...
+        const bezierBtn = document.getElementById('bezierBtn');
+        const bsplineBtn = document.getElementById('bsplineBtn');
+        const addCurveBtn = document.getElementById('addCurveBtn');
+        const removeCurveBtn = document.getElementById('removeCurveBtn');
+        const curveListDiv = document.getElementById('curveList');
+        const syncCurvesBtn = document.getElementById('syncCurvesBtn');
+        const syncDeformationBtn = document.getElementById('syncDeformationBtn');
+        const addPointBtn = document.getElementById('addPointBtn');
+        const removePointBtn = document.getElementById('removePointBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const pointCountSpan = document.getElementById('pointCount');
+        const pointCoordsContainer = document.getElementById('pointCoordsContainer');
+        const bsplineDegreeContainer = document.getElementById('bsplineDegreeContainer');
+        const degreeSlider = document.getElementById('degreeSlider');
+        const degreeLabel = document.getElementById('degreeLabel');
+        const saSlider = document.getElementById('saSlider');
+        const sbSlider = document.getElementById('sbSlider');
+        const scSlider = document.getElementById('scSlider');
+        const ddmSlider = document.getElementById('ddmSlider');
+        const saLabel = document.getElementById('saLabel');
+        const sbLabel = document.getElementById('sbLabel');
+        const scLabel = document.getElementById('scLabel');
+        const ddmLabel = document.getElementById('ddmLabel');
+        const showControlsToggle = document.getElementById('showControlsToggle');
+        const showDeformedOnlyToggle = document.getElementById('showDeformedOnlyToggle');
+        const showDeformationPointsToggle = document.getElementById('showDeformationPointsToggle');
+        const addEllipseBtn = document.getElementById('addEllipseBtn');
+        const addQuadBtn = document.getElementById('addQuadBtn');
+        const addTriangleBtn = document.getElementById('addTriangleBtn');
+        const obstacleListDiv = document.getElementById('obstacleList');
+        const activeObstacleControls = document.getElementById('activeObstacleControls');
+        const saveBtn = document.getElementById('saveBtn');
+        const loadFile = document.getElementById('loadFile');
+        const editorControls = document.getElementById('editor-controls');
+        const simulationControls = document.getElementById('simulation-controls');
+        const simulationModeToggle = document.getElementById('simulationModeToggle');
+        const progressSlider = document.getElementById('progressSlider');
+        const progressLabel = document.getElementById('progressLabel');
+        
+        // 状態管理
+        let curves = [];
+        let activeCurveIndex = 0;
+        let obstacles = [];
+        let activeObstacleIndex = -1;
+        let draggingPointIndex = -1;
+        let draggingVertexIndex = -1;
+        let isDraggingCurve = false;
+        let isPanning = false;
+        let isDraggingObstacle = false;
+        let isResizingObstacle = false;
+        let resizingObstacleInfo = {};
+        let dragStartPos = { x: 0, y: 0 };
+        let initialDragPoints = [];
+        let initialDragObstacle = {};
+        let showControls = true;
+        let showDeformedOnly = false;
+        let showDeformationPoints = true;
+        let simulationMode = false;
+        let simulationProgress = 0.1;
+
+        const curveColors = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#a855f7']; // red, blue, green, amber, purple
+
+        // 論文に基づいた車両パラメータ
+        const vehicleParams = {
+            L1: 0.190, L2: 0.150, L3: 0.150, L4: 1.0,
+            L5: 0.150, L6: 0.150, L7: 0.190,
+            R1: 0.060, R2: 0.060,
+            width: 0.2 // 車両・荷台の幅（描画用）
+        };
+
+        // --- 座標変換関数 ---
+        function worldToCanvas(worldPoint) { const canvasX = (worldPoint.x - view.panX) * view.scale + canvas.width / 2; const canvasY = -(worldPoint.y - view.panY) * view.scale + canvas.height / 2; return { x: canvasX, y: canvasY }; }
+        function canvasToWorld(canvasPoint) { const worldX = (canvasPoint.x - canvas.width / 2) / view.scale + view.panX; const worldY = -(canvasPoint.y - canvas.height / 2) / view.scale + view.panY; return { x: worldX, y: worldY }; }
+        
+        function createNewCurve(worldPoints, index) {
+            const colorIndex = index % curveColors.length;
+            const newCurve = {
+                points: worldPoints, type: 'bezier', degree: 3, color: curveColors[colorIndex],
+                deformation: { saP: 0.2, sbP: 0.5, scP: 0.8, ddm: 0.5 },
+                geometry: null
+            };
+            precomputeGeometry(newCurve);
+            return newCurve;
+        }
+
+        function initialize() {
+            curves = [];
+            // 初期状態で4本の曲線を作成
+            const initialPoints = [
+                [ { x: 0, y: 6.0 }, { x: 1, y: 1.0 }, { x: 5, y: 1.0 }, { x: 6, y: 6.0 } ],
+                [ { x: 0, y: 6.2 }, { x: 1, y: 1.2 }, { x: 5, y: 1.2 }, { x: 6, y: 6.2 } ],
+                [ { x: 0, y: 6.4 }, { x: 1, y: 1.4 }, { x: 5, y: 1.4 }, { x: 6, y: 6.4 } ],
+                [ { x: 0, y: 6.6 }, { x: 1, y: 1.6 }, { x: 5, y: 1.6 }, { x: 6, y: 6.6 } ]
+            ];
+            initialPoints.forEach((points, i) => {
+                curves.push(createNewCurve(points, i));
+            });
+
+            activeCurveIndex = 0;
+            obstacles = [];
+            activeObstacleIndex = -1;
+            showControls = true;
+            showDeformedOnly = false;
+            showDeformationPoints = true;
+            simulationMode = false;
+            simulationProgress = 0.1;
+            view = { scale: (canvas.height / 10), panX: 3, panY: 3 };
+            updateUI();
+            redraw();
+        }
+
+        // --- 計算ロジック ---
+        function factorial(n) { if (n === 0 || n === 1) return 1; let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
+        function combinations(n, k) { if (k < 0 || k > n) return 0; return factorial(n) / (factorial(k) * factorial(n - k)); }
+        function getPointForType(t, curve) { if (curve.type === 'bezier') { return getBezierPoint(t, curve.points); } else { return getBSplinePoint(t, curve.points, curve.degree); } }
+        function getDerivativeForType(t, curve) { const { points, type, degree } = curve; if (points.length < 2) return { x: 0, y: 0 }; const n = points.length - 1; let x = 0, y = 0; if (type === 'bezier') { for (let i = 0; i < n; i++) { const bernstein = combinations(n - 1, i) * Math.pow(1 - t, n - 1 - i) * Math.pow(t, i); x += (points[i + 1].x - points[i].x) * bernstein; y += (points[i + 1].y - points[i].y) * bernstein; } return { x: n * x, y: n * y }; } else { const h = 0.001; const p1 = getBSplinePoint(Math.max(0, t - h), points, degree); const p2 = getBSplinePoint(Math.min(1, t + h), points, degree); return { x: (p2.x - p1.x) / (2 * h), y: (p2.y - p1.y) / (2 * h) }; } }
+        function precomputeGeometry(curve) { const steps = 200; const geometry = { lookup: [], totalArcLength: 0 }; let currentArcLength = 0; let lastPoint = getPointForType(0, curve); for (let i = 0; i <= steps; i++) { const t = i / steps; const currentPoint = getPointForType(t, curve); const derivative = getDerivativeForType(t, curve); const dx = currentPoint.x - lastPoint.x; const dy = currentPoint.y - lastPoint.y; currentArcLength += Math.sqrt(dx * dx + dy * dy); geometry.lookup.push({ q: t, s: currentArcLength, point: currentPoint, theta: Math.atan2(derivative.y, derivative.x) }); lastPoint = currentPoint; } geometry.totalArcLength = currentArcLength; curve.geometry = geometry; }
+        function getDeformationAmount(s, curve) { const { saP, sbP, scP, ddm } = curve.deformation; const totalS = curve.geometry.totalArcLength; if (totalS === 0) return 0; const sa = saP * totalS, sb = sbP * totalS, sc = scP * totalS; if (s < sa || s > sc || sa >= sb || sb >= sc) return 0; const sb_sa = sb - sa, sc_sb = sc - sb; const a1 = -20 * ddm / Math.pow(sb_sa, 7), a2 = 70 * ddm / Math.pow(sb_sa, 6), a3 = -84 * ddm / Math.pow(sb_sa, 5), a4 = 35 * ddm / Math.pow(sb_sa, 4); const a5 = 20 * ddm / Math.pow(sc_sb, 7), a6 = -70 * ddm / Math.pow(sc_sb, 6), a7 = 84 * ddm / Math.pow(sc_sb, 5), a8 = -35 * ddm / Math.pow(sc_sb, 4); if (s >= sa && s < sb) { const term = s - sa; return a1 * Math.pow(term, 7) + a2 * Math.pow(term, 6) + a3 * Math.pow(term, 5) + a4 * Math.pow(term, 4); } else if (s >= sb && s <= sc) { const term = s - sb; return a5 * Math.pow(term, 7) + a6 * Math.pow(term, 6) + a7 * Math.pow(term, 5) + a8 * Math.pow(term, 4) + ddm; } return 0; }
+        getBezierPoint = (t, points) => { let x = 0, y = 0; const n = points.length - 1; points.forEach((p, i) => { const b = combinations(n, i) * Math.pow(1 - t, n - i) * Math.pow(t, i); x += p.x * b; y += p.y * b; }); return { x, y }; };
+        getBSplinePoint = (t, points, degree) => { if (t >= 1.0) return points[points.length - 1]; if (t <= 0.0) return points[0]; const n = points.length - 1; const k = degree; const knots = []; const numKnots = n + k + 1; for (let i = 0; i < numKnots; i++) { if (i < k) { knots.push(0); } else if (i <= n) { knots.push(i - k + 1); } else { knots.push(n - k + 2); } } const domain = [knots[k - 1], knots[n + 1]]; if (domain[0] === domain[1]) return points[0]; const u = t * (domain[1] - domain[0]) + domain[0]; function basis(i, j, u) { if (j === 0) { const isLastInterval = knots[i] === domain[1] && knots[i] > knots[i - 1]; if (isLastInterval && u === knots[i]) return 1; return (knots[i] <= u && u < knots[i + 1]) ? 1 : 0; } let d1 = knots[i + j] - knots[i], d2 = knots[i + j + 1] - knots[i + 1]; let c1 = d1 === 0 ? 0 : (u - knots[i]) / d1, c2 = d2 === 0 ? 0 : (knots[i + j + 1] - u) / d2; return c1 * basis(i, j - 1, u) + c2 * basis(i + 1, j - 1, u); } let x = 0, y = 0; for (let i = 0; i <= n; i++) { const b = basis(i, k - 1, u); x += points[i].x * b; y += points[i].y * b; } return { x, y }; };
+
+        // --- 描画ロジック ---
+        function drawGrid() { /* ... */ }
+        function drawControlPoints(points, color, isActive) { /* ... */ }
+        function drawCurve(curve, isActive) { /* ... */ }
+        function getDeformedPoint(q, curve) { /* ... */ }
+        function drawDeformedCurveOnly(curve) { /* ... */ }
+        function drawObstacles() { /* ... */ }
+        function drawDeformationPoints(curve) { if (!curve || !curve.geometry || curve.geometry.totalArcLength === 0) return; const { saP, sbP, scP } = curve.deformation; const totalS = curve.geometry.totalArcLength; const sPoints = [saP * totalS, sbP * totalS, scP * totalS]; ctx.fillStyle = '#2dd4bf'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; sPoints.forEach(s_target => { let closestEntry = curve.geometry.lookup.reduce((prev, curr) => Math.abs(curr.s - s_target) < Math.abs(prev.s - s_target) ? curr : prev); const canvasP = worldToCanvas(closestEntry.point); ctx.beginPath(); ctx.rect(canvasP.x - 5, canvasP.y - 5, 10, 10); ctx.fill(); ctx.stroke(); }); }
+        drawGrid = () => { ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)'; ctx.lineWidth = 1; const viewMin = canvasToWorld({x:0, y:canvas.height}); const viewMax = canvasToWorld({x:canvas.width, y:0}); for (let i = Math.ceil(viewMin.x); i <= Math.floor(viewMax.x); i++) { const p = worldToCanvas({x: i, y: 0}); ctx.beginPath(); ctx.moveTo(p.x, 0); ctx.lineTo(p.x, canvas.height); ctx.stroke(); } for (let i = Math.ceil(viewMin.y); i <= Math.floor(viewMax.y); i++) { const p = worldToCanvas({x: 0, y: i}); ctx.beginPath(); ctx.moveTo(0, p.y); ctx.lineTo(canvas.width, p.y); ctx.stroke(); } ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)'; ctx.lineWidth = 2; const origin = worldToCanvas({x: 0, y: 0}); if(origin.x >= 0 && origin.x <= canvas.width) { ctx.beginPath(); ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, canvas.height); ctx.stroke(); } if(origin.y >= 0 && origin.y <= canvas.height) { ctx.beginPath(); ctx.moveTo(0, origin.y); ctx.lineTo(canvas.width, origin.y); ctx.stroke(); } };
+        drawControlPoints = (points, color, isActive) => { const canvasPoints = points.map(p => worldToCanvas(p)); ctx.strokeStyle = isActive ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.1)'; ctx.lineWidth = isActive ? 2 : 1; ctx.beginPath(); ctx.moveTo(canvasPoints[0].x, canvasPoints[0].y); for (let i = 1; i < canvasPoints.length; i++) { ctx.lineTo(canvasPoints[i].x, canvasPoints[i].y); } ctx.stroke(); canvasPoints.forEach((p, i) => { ctx.beginPath(); ctx.arc(p.x, p.y, (isActive ? 8 : 6) * (window.devicePixelRatio || 1), 0, 2 * Math.PI); ctx.fillStyle = isActive && i === draggingPointIndex ? '#4f46e5' : (isActive ? '#ffffff' : color); ctx.fill(); if(isActive) { ctx.strokeStyle = '#4f46e5'; ctx.lineWidth = 2 * (window.devicePixelRatio || 1); ctx.stroke(); } }); };
+        drawCurve = (curve, isActive) => { if (!curve.geometry) precomputeGeometry(curve); const originalCanvasPoints = curve.geometry.lookup.map(entry => worldToCanvas(entry.point)); ctx.strokeStyle = 'rgba(139, 92, 246, 0.3)'; ctx.lineWidth = 2 * (window.devicePixelRatio || 1); ctx.beginPath(); ctx.moveTo(originalCanvasPoints[0].x, originalCanvasPoints[0].y); for(let i = 1; i < originalCanvasPoints.length; i++) { ctx.lineTo(originalCanvasPoints[i].x, originalCanvasPoints[i].y); } ctx.stroke(); ctx.strokeStyle = isActive ? curve.color : '#555'; ctx.lineWidth = (isActive ? 3 : 2) * (window.devicePixelRatio || 1); ctx.beginPath(); const firstDeformedPoint = worldToCanvas(getDeformedPoint(0, curve)); ctx.moveTo(firstDeformedPoint.x, firstDeformedPoint.y); for(let i = 1; i < curve.geometry.lookup.length; i++) { const q = curve.geometry.lookup[i].q; const deformedPoint = worldToCanvas(getDeformedPoint(q, curve)); ctx.lineTo(deformedPoint.x, deformedPoint.y); } ctx.stroke(); };
+        getDeformedPoint = (q, curve) => { if (!curve.geometry) return {x:0, y:0}; const lookupEntry = curve.geometry.lookup.find(entry => entry.q >= q) || curve.geometry.lookup[curve.geometry.lookup.length - 1]; const { s, point, theta } = lookupEntry; const dm = getDeformationAmount(s, curve); const deformedX = point.x - dm * Math.sin(theta); const deformedY = point.y + dm * Math.cos(theta); return { x: deformedX, y: deformedY }; };
+        drawDeformedCurveOnly = (curve) => { if (!curve.geometry) precomputeGeometry(curve); ctx.strokeStyle = curve.color; ctx.lineWidth = 3 * (window.devicePixelRatio || 1); ctx.beginPath(); const firstDeformedPoint = worldToCanvas(getDeformedPoint(0, curve)); ctx.moveTo(firstDeformedPoint.x, firstDeformedPoint.y); for(let i = 1; i < curve.geometry.lookup.length; i++) { const q = curve.geometry.lookup[i].q; const deformedPoint = worldToCanvas(getDeformedPoint(q, curve)); ctx.lineTo(deformedPoint.x, deformedPoint.y); } ctx.stroke(); };
+        drawObstacles = () => { obstacles.forEach((obs, index) => { const isActive = index === activeObstacleIndex; ctx.fillStyle = isActive ? 'rgba(239, 68, 68, 0.8)' : 'rgba(239, 68, 68, 0.5)'; ctx.strokeStyle = isActive ? '#ffffff' : '#ef4444'; ctx.lineWidth = 2; if (obs.shape === 'ellipse') { const center = worldToCanvas({x: obs.x, y: obs.y}); const radiusX = obs.radiusX * view.scale; const radiusY = obs.radiusY * view.scale; ctx.beginPath(); ctx.ellipse(center.x, center.y, radiusX, radiusY, 0, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } else if (obs.shape === 'quadrilateral' || obs.shape === 'triangle') { const canvasVertices = obs.vertices.map(v => worldToCanvas(v)); ctx.beginPath(); ctx.moveTo(canvasVertices[0].x, canvasVertices[0].y); for (let i = 1; i < canvasVertices.length; i++) { ctx.lineTo(canvasVertices[i].x, canvasVertices[i].y); } ctx.closePath(); ctx.fill(); ctx.stroke(); if (isActive && showControls) { canvasVertices.forEach((v, vIndex) => { ctx.beginPath(); ctx.arc(v.x, v.y, 6 * (window.devicePixelRatio || 1), 0, 2 * Math.PI); ctx.fillStyle = vIndex === draggingVertexIndex ? '#4f46e5' : '#ffffff'; ctx.fill(); }); } } }); };
+
+        // --- ここから改良されたシミュレーションロジック ---
+
+        /**
+         * 曲線のアーク長 s に対応する変形後の姿勢（位置と角度）を線形補間で求めます。
+         * @param {number} targetS - 目標のアーク長。
+         * @param {object} curve - 対象の曲線オブジェクト。
+         * @returns {{x: number, y: number, theta: number, q: number, s: number}} 変形後のワールド座標、接線角度、パラメータq、およびアーク長s。
+         */
+        function interpDeformedPoseByS(targetS, curve) {
+          if (!curve?.geometry || curve.geometry.lookup.length === 0) {
+              const p = getDeformedPoint(0, curve);
+              return { ...p, theta: 0, q: 0, s: 0 };
+          }
+          const lu = curve.geometry.lookup;
+          if (targetS <= 0) {
+              const p = getDeformedPoint(0, curve);
+              return { ...p, theta: lu[0].theta, q: 0, s: 0 };
+          }
+          if (targetS >= curve.geometry.totalArcLength) {
+              const p = getDeformedPoint(1, curve);
+              return { ...p, theta: lu[lu.length - 1].theta, q: 1, s: curve.geometry.totalArcLength };
+          }
+
+          let i = 1;
+          while (i < lu.length && lu[i].s < targetS) i++;
+          
+          const pA = lu[i - 1];
+          const pB = lu[i];
+          const t = (pB.s - pA.s > 1e-9) ? (targetS - pA.s) / (pB.s - pA.s) : 0;
+          
+          const q = pA.q + t * (pB.q - pA.q);
+          const pos = getDeformedPoint(q, curve);
+          
+          let d_theta = pB.theta - pA.theta;
+          if (d_theta > Math.PI) d_theta -= 2 * Math.PI;
+          if (d_theta < -Math.PI) d_theta += 2 * Math.PI;
+          const theta = pA.theta + t * d_theta;
+
+          return { ...pos, theta, q, s: targetS };
+        }
+
+        /**
+         * 参照点に最も近い曲線上の点を見つけます。
+         * @param {object} refPoint - 参照点 {x, y}。
+         * @param {object} curve - 検索対象の曲線。
+         * @returns {object | null} 見つかった曲線上の点のポーズ情報、またはnull。
+         */
+        function findClosestPointOnCurve(refPoint, curve) {
+            if (!curve?.geometry?.lookup || curve.geometry.lookup.length === 0) return null;
+            
+            let closestPose = null;
+            let min_dist_sq = Infinity;
+
+            for (const entry of curve.geometry.lookup) {
+                const p = getDeformedPoint(entry.q, curve);
+                const dist_sq = (p.x - refPoint.x)**2 + (p.y - refPoint.y)**2;
+                if (dist_sq < min_dist_sq) {
+                    min_dist_sq = dist_sq;
+                    closestPose = { ...p, theta: entry.theta, q: entry.q, s: entry.s };
+                }
+            }
+            return closestPose;
+        }
+
+       /**
+         * 参照点から指定された距離にあり、かつ物理的に最も後方にある曲線上の点を見つけます。
+         * @param {object} refPoint - 参照点 {x, y}。
+         * @param {number} refTheta - 参照点の進行方向の角度(rad)。
+         * @param {object} targetCurve - 検索対象の曲線。
+         * @param {number} distance - 参照点からの目標距離。
+         * @returns {object | null} 最適な点のポーズ情報、またはnull。
+         */
+        const findNextPoint = (refPoint, refTheta, targetCurve, distance) => {
+            const candidates = [];
+            const tolerance = distance * 0.15; // 距離の許容誤差
+
+            if (!targetCurve?.geometry?.lookup) return null;
+
+            // 1. 距離条件を満たす候補をすべて見つける
+            for (const entry of targetCurve.geometry.lookup) {
+                const p = getDeformedPoint(entry.q, targetCurve);
+                const actualDist = Math.hypot(p.x - refPoint.x, p.y - refPoint.y);
+                const diff = Math.abs(actualDist - distance);
+
+                if (diff < tolerance) {
+                    candidates.push({ ...p, theta: entry.theta, q: entry.q, s: entry.s, diff: diff });
+                }
+            }
+
+            if (candidates.length === 0) return null;
+            if (candidates.length === 1) return candidates[0];
+
+            // 2. 複数の候補を物理的な「後方度」で評価する
+            const refTangent = { x: Math.cos(refTheta), y: Math.sin(refTheta) };
+            
+            for(const cand of candidates) {
+                const vec = { x: cand.x - refPoint.x, y: cand.y - refPoint.y };
+                // 内積を計算。値が小さい（より負に近い）ほど後方にあると判断
+                cand.dot = vec.x * refTangent.x + vec.y * refTangent.y;
+            }
+
+            // 3. 内積が最も小さい（最も後方にある）候補を優先し、
+            //    同程度の場合は進捗が遅い（sが小さい）方を優先する
+            candidates.sort((a, b) => {
+                if (Math.abs(a.dot - b.dot) > 0.01 * distance) { // 内積に明確な差がある場合
+                    return a.dot - b.dot;
+                }
+                // 内積がほぼ同じなら、進捗が遅い方を選ぶ
+                return a.s - b.s;
+            });
+
+            return candidates[0];
+        };
+        
+       /**
+         * P3を基準に、物理的に最も後方にあるP4の位置を決定します。
+         * @param {object} refPointP3 - P3のポーズ情報。
+         * @param {number} refThetaP3 - P3の進行方向の角度(rad)。
+         * @param {object} targetCurve - P4の目標経路。
+         * @param {number} distance - P3とJoint2の間の目標距離 (L6)。
+         * @returns {object | null} 最適なP4のポーズ情報、またはnull。
+         */
+        const findP4 = (refPointP3, refThetaP3, targetCurve, distance) => {
+            const candidates = [];
+            const tolerance = distance * 0.15;
+
+            if (!targetCurve?.geometry?.lookup) return null;
+            
+            const refTangent = { x: Math.cos(refThetaP3), y: Math.sin(refThetaP3) };
+
+            for (const entry of targetCurve.geometry.lookup) {
+                const p4_cand = getDeformedPoint(entry.q, targetCurve);
+                const theta4_cand = entry.theta;
+                const joint2_cand = {
+                    x: p4_cand.x + vehicleParams.R2 * Math.cos(theta4_cand),
+                    y: p4_cand.y + vehicleParams.R2 * Math.sin(theta4_cand)
+                };
+                const actualDist = Math.hypot(joint2_cand.x - refPointP3.x, joint2_cand.y - refPointP3.y);
+                const diff = Math.abs(actualDist - distance);
+
+                if (diff < tolerance) {
+                    const vec = { x: joint2_cand.x - refPointP3.x, y: joint2_cand.y - refPointP3.y };
+                    const dot = vec.x * refTangent.x + vec.y * refTangent.y;
+                    candidates.push({ ...p4_cand, theta: theta4_cand, q: entry.q, s: entry.s, diff: diff, dot: dot });
+                }
+            }
+
+            if (candidates.length === 0) return null;
+            if (candidates.length === 1) return candidates[0];
+
+            candidates.sort((a, b) => {
+                 if (Math.abs(a.dot - b.dot) > 0.01 * distance) {
+                    return a.dot - b.dot;
+                }
+                return a.s - b.s;
+            });
+
+            return candidates[0];
+        };
+
+        /**
+         * 4つの操作点の目標経路から車両全体の姿勢を計算します。
+         * @returns {object | null} 車両の各操作点のポーズ情報、または計算不可の場合は null。
+         */
+        function calculateVehiclePose() {
+            if (curves.length < 4) return null;
+            for (let i = 0; i < 4; i++) {
+                if (!curves[i].geometry || curves[i].geometry.lookup.length === 0) return null;
+            }
+            const { L2, L4, L6, R1, R2 } = vehicleParams;
+            
+            // --- メイン計算ロジック ---
+            let lastValidCurve = curves[0];
+            
+            // 1. P1: スライダーの位置に基づいて曲線1上の位置を決定
+            const s1 = simulationProgress * curves[0].geometry.totalArcLength;
+            const P1 = interpDeformedPoseByS(s1, curves[0]);
+
+            // 2. P2: P1から物理的に接続されたJoint1の位置を基準に、曲線2から点を探す
+            const joint1 = { x: P1.x - R1 * Math.cos(P1.theta), y: P1.y - R1 * Math.sin(P1.theta) };
+            let P2 = findNextPoint(joint1, P1.theta, curves[1], L2);
+            if (!P2) {
+                P2 = findNextPoint(joint1, P1.theta, lastValidCurve, L2);
+            } else {
+                lastValidCurve = curves[1];
+            }
+            if (!P2) P2 = findClosestPointOnCurve(joint1, lastValidCurve);
+
+            // 3. P3: P2を基準に、曲線3から点を探す
+            let P3 = findNextPoint(P2, P2.theta, curves[2], L4);
+            if (!P3) {
+                P3 = findNextPoint(P2, P2.theta, lastValidCurve, L4);
+            } else {
+                lastValidCurve = curves[2];
+            }
+            if (!P3) P3 = findClosestPointOnCurve(P2, lastValidCurve);
+
+            // 4. P4: P3を基準に、曲線4上の点P4を探す
+            let P4 = findP4(P3, P3.theta, curves[3], L6);
+             if (!P4) {
+                P4 = findP4(P3, P3.theta, lastValidCurve, L6);
+            } else {
+                lastValidCurve = curves[3];
+            }
+            if (!P4) { // 最終手段
+                 const joint2_approx = { x: P3.x - L6 * Math.cos(P3.theta), y: P3.y - L6 * Math.sin(P3.theta) };
+                 const P4_approx = { x: joint2_approx.x - R2 * Math.cos(P3.theta), y: joint2_approx.y - R2 * Math.sin(P3.theta) };
+                 P4 = findClosestPointOnCurve(P4_approx, lastValidCurve);
+            }
+
+            return { P1, P2, P3, P4 };
+        }
+
+
+        /**
+         * 計算された車両のポーズ情報を基に、連結車両をキャンバスに描画します。
+         * @param {object} pose - calculateVehiclePoseから返されたポーズ情報。
+         */
+        drawVehicle = (pose) => {
+          if (!pose) return;
+          const { P1, P2, P3, P4 } = pose;
+          const { L1, L2, L3, L4, L5, L6, L7, R1, R2, width } = vehicleParams;
+          const dpr = window.devicePixelRatio || 1;
+          const clipRatio = 0.5;
+
+          // ヘルパー関数: ワールド座標の多角形をキャンバスに描画
+          const drawPolygon = (worldVertices, color, strokeColor = 'rgba(255, 255, 255, 0.7)') => {
+              if (worldVertices.length < 2) return;
+              const canvasVertices = worldVertices.map(v => worldToCanvas(v));
+              ctx.fillStyle = color;
+              ctx.strokeStyle = strokeColor;
+              ctx.lineWidth = 1.5 * dpr;
+              ctx.beginPath();
+              ctx.moveTo(canvasVertices[0].x, canvasVertices[0].y);
+              for (let i = 1; i < canvasVertices.length; i++) {
+                  ctx.lineTo(canvasVertices[i].x, canvasVertices[i].y);
+              }
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+          };
+          
+          // ヘルパー関数：長方形の角を落として六角形を生成（前後2点ずつを削る）
+			// ヘルパー関数：長方形の角を落として六角形を生成（前後2点ずつを削る）
+			const getHexagonVertices = (start, end, bodyW, bodyL) => {
+			  const dir = { x: end.x - start.x, y: end.y - start.y };
+			  const len = Math.hypot(dir.x, dir.y);
+			  if (len < 1e-6) return [];
+			  dir.x /= len; dir.y /= len;
+			  const side = { x: -dir.y, y: dir.x };
+
+			  const clip = Math.min(bodyL * 0.25, bodyW * 0.5); // クリップ量を調整
+			  const hw = bodyW / 2;
+
+			  // 前後の中央からクリップ分だけ内側に入った「肩」の位置を計算
+			  const frontShoulder = { x: start.x + dir.x * clip, y: start.y + dir.y * clip };
+			  const rearShoulder  = { x: end.x   - dir.x * clip, y: end.y   - dir.y * clip };
+
+			  // 非共線の6つの頂点を返す
+			  return [
+				start, // 先頭点
+				{ x: frontShoulder.x + side.x * hw, y: frontShoulder.y + side.y * hw }, // 右前の肩
+				{ x: rearShoulder.x  + side.x * hw, y: rearShoulder.y  + side.y * hw }, // 右後の肩
+				end,   // 終端点
+				{ x: rearShoulder.x  - side.x * hw, y: rearShoulder.y  - side.y * hw }, // 左後の肩
+				{ x: frontShoulder.x - side.x * hw, y: frontShoulder.y - side.y * hw }  // 左前の肩
+			  ];
+			};
+
+			
+			// 六角形専用描画  (verts: world座標 6点, fillColor, strokeColor)
+			const drawHexagon = (verts, fillColor,
+								 strokeColor = 'rgba(255,255,255,0.7)') => {
+			  if (verts.length !== 6) return;               // 安全チェック
+
+			  /* ② 面積符号で向きチェック（負なら反転） */
+			  const signedArea = verts.reduce((S,v,i)=>{
+				  const nxt = verts[(i+1)%6]; return S + v.x*nxt.y - nxt.x*v.y;
+			  },0);
+			  if (signedArea < 0) verts.reverse();
+
+			  /* ③ 描画 */
+			  const cvs = verts.map(worldToCanvas);
+			  ctx.fillStyle   = fillColor;
+			  ctx.strokeStyle = strokeColor;
+			  ctx.lineWidth   = 1.5 * dpr;
+			  ctx.beginPath();
+			  ctx.moveTo(cvs[0].x, cvs[0].y);
+			  for (let i=1;i<6;i++) ctx.lineTo(cvs[i].x, cvs[i].y);
+			  ctx.closePath();
+			  ctx.fill();
+			  ctx.stroke();
+			};
+
+          
+          // vehicle 1 (黄色) - 長方形のまま
+          const theta_v1 = P1.theta;
+          const v1_dir = { x: Math.cos(theta_v1), y: Math.sin(theta_v1) };
+          const v1_side = { x: -v1_dir.y, y: v1_dir.x };
+          const v1_front = { x: P1.x + v1_dir.x * L1 / 2, y: P1.y + v1_dir.y * L1 / 2 };
+          const v1_rear = { x: P1.x - v1_dir.x * L1 / 2, y: P1.y - v1_dir.y * L1 / 2 };
+          const vehicle1_verts = [
+              { x: v1_front.x + v1_side.x * width / 2, y: v1_front.y + v1_side.y * width / 2 },
+              { x: v1_rear.x + v1_side.x * width / 2, y: v1_rear.y + v1_side.y * width / 2 },
+              { x: v1_rear.x - v1_side.x * width / 2, y: v1_rear.y - v1_side.y * width / 2 },
+              { x: v1_front.x - v1_side.x * width / 2, y: v1_front.y - v1_side.y * width / 2 },
+          ];
+          drawPolygon(vehicle1_verts, 'rgba(252, 211, 77, 0.8)');
+          // vehicle 2 (黄色) - 長方形のまま
+          const theta_v2 = P4.theta;
+          const v2_dir = { x: Math.cos(theta_v2), y: Math.sin(theta_v2) };
+          const v2_side = { x: -v2_dir.y, y: v2_dir.x };
+          const v2_front = { x: P4.x + v2_dir.x * L7 / 2, y: P4.y + v2_dir.y * L7 / 2 };
+          const v2_rear = { x: P4.x - v2_dir.x * L7 / 2, y: P4.y - v2_dir.y * L7 / 2 };
+          const vehicle2_verts = [
+              { x: v2_front.x + v2_side.x * width / 2, y: v2_front.y + v2_side.y * width / 2 },
+              { x: v2_rear.x + v2_side.x * width / 2, y: v2_rear.y + v2_side.y * width / 2 },
+              { x: v2_rear.x - v2_side.x * width / 2, y: v2_rear.y - v2_side.y * width / 2 },
+              { x: v2_front.x - v2_side.x * width / 2, y: v2_front.y - v2_side.y * width / 2 },
+          ];
+          drawPolygon(vehicle2_verts, 'rgba(252, 211, 77, 0.8)');
+
+          // carrier 2 (青色) - 六角形
+          const carrier2_verts = getHexagonVertices(P2, P3, width, L4);
+          drawHexagon(carrier2_verts, 'rgba(59, 130, 246, 0.8)');
+
+          // carrier 1 (緑色) - 六角形
+          const joint1 = { x: P1.x - R1 * Math.cos(P1.theta), y: P1.y - R1 * Math.sin(P1.theta) };
+          const theta_c1 = Math.atan2(P2.y - joint1.y, P2.x - joint1.x);
+          const c1_dir = { x: Math.cos(theta_c1), y: Math.sin(theta_c1) };
+          const c1_end_point = { x: joint1.x + c1_dir.x * (L2 + L3), y: joint1.y + c1_dir.y * (L2 + L3) };
+          const carrier1_verts = getHexagonVertices(joint1, c1_end_point, width, L2+L3);
+		  window.carrier1_verts = carrier1_verts;          // ここで初めて外に出す
+          drawHexagon(carrier1_verts, 'rgba(34, 197, 94, 0.8)');
+
+          // carrier 3 (緑色) - 六角形
+          const joint2 = { x: P4.x + R2 * Math.cos(P4.theta), y: P4.y + R2 * Math.sin(P4.theta) };
+          const theta_c3 = Math.atan2(joint2.y - P3.y, joint2.x - P3.x);
+          const c3_dir = { x: Math.cos(theta_c3), y: Math.sin(theta_c3) };
+          const c3_start_point = { x: joint2.x - c3_dir.x * (L5 + L6), y: joint2.y - c3_dir.y * (L5 + L6) };
+          const carrier3_verts = getHexagonVertices( joint2, c3_start_point,　width, L5 + L6); 
+          drawHexagon(carrier3_verts, 'rgba(34, 197, 94, 0.8)');
+
+          // 操作点(P1-P4)を円で描画
+          [P1, P2, P3, P4].forEach((p, i) => {
+              const c = worldToCanvas(p);
+              ctx.beginPath();
+              ctx.arc(c.x, c.y, 5 * dpr, 0, 2 * Math.PI);
+              ctx.fillStyle = curveColors[i % curveColors.length];
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+              ctx.lineWidth = 1.5 * dpr;
+              ctx.stroke();
+          });
+        };
+        
+        // --- ここまでが改良されたシミュレーションロジック ---
+        
+        function redraw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGrid();
+            drawObstacles();
+
+            if (simulationMode) {
+                curves.forEach(curve => drawDeformedCurveOnly(curve));
+                const pose = calculateVehiclePose();
+                if (pose) {
+                    drawVehicle(pose);
+                }
+            } else if (showDeformedOnly) {
+                curves.forEach(curve => { drawDeformedCurveOnly(curve); });
+            } else {
+                curves.forEach((curve, index) => { if (index !== activeCurveIndex) drawCurve(curve, false); });
+                if (showControls) {
+                    curves.forEach((curve, index) => { if (index !== activeCurveIndex) drawControlPoints(curve.points, curve.color, false); });
+                }
+                const activeCurve = curves[activeCurveIndex];
+                if (activeCurve) {
+                    drawCurve(activeCurve, true);
+                    if (showControls) {
+                        drawControlPoints(activeCurve.points, activeCurve.color, true);
+                    }
+                    if (showDeformationPoints) {
+                        drawDeformationPoints(activeCurve);
+                    }
+                }
+            }
+        }
+
+        // --- UIとイベントハンドラ ---
+        updateCurveListUI = () => { curveListDiv.innerHTML = ''; curves.forEach((curve, index) => { const btn = document.createElement('button'); btn.textContent = `曲線 ${index + 1} (P${index + 1})`; btn.className = `w-full text-left px-3 py-2 text-sm font-semibold rounded-md transition-colors duration-200`; if (index === activeCurveIndex) { btn.classList.add('bg-indigo-600', 'text-white'); } else { btn.classList.add('bg-gray-700', 'hover:bg-gray-600'); } btn.style.borderLeft = `4px solid ${curve.color}`; btn.onclick = () => { activeCurveIndex = index; updateUI(); redraw(); }; curveListDiv.appendChild(btn); }); };
+        updatePointCoordsUI = () => { pointCoordsContainer.innerHTML = ''; const activeCurve = curves[activeCurveIndex]; if (!activeCurve) return; activeCurve.points.forEach((p, index) => { const worldP = p; const pointRow = document.createElement('div'); pointRow.className = 'flex items-center space-x-2'; const label = document.createElement('label'); label.textContent = `点 ${index + 1}`; label.className = 'text-sm text-gray-400 w-12 flex-shrink-0'; const xInput = document.createElement('input'); xInput.type = 'number'; xInput.step = 0.1; xInput.className = 'w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center'; xInput.value = worldP.x.toFixed(2); xInput.onchange = (e) => { const val = parseFloat(e.target.value); if (!isNaN(val)) { activeCurve.points[index].x = val; precomputeGeometry(activeCurve); redraw(); } }; const yInput = document.createElement('input'); yInput.type = 'number'; yInput.step = 0.1; yInput.className = 'w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center'; yInput.value = worldP.y.toFixed(2); yInput.onchange = (e) => { const val = parseFloat(e.target.value); if (!isNaN(val)) { activeCurve.points[index].y = val; precomputeGeometry(activeCurve); redraw(); } }; pointRow.appendChild(label); pointRow.appendChild(xInput); pointRow.appendChild(yInput); pointCoordsContainer.appendChild(pointRow); }); };
+        function updateObstacleListUI() { /* ... */ }
+        updateObstacleListUI = () => { obstacleListDiv.innerHTML = ''; obstacles.forEach((obs, index) => { const btn = document.createElement('button'); btn.textContent = `障害物 ${index + 1} (${obs.shape})`; btn.className = `w-full text-left px-3 py-2 text-sm font-semibold rounded-md transition-colors duration-200`; if (index === activeObstacleIndex) { btn.classList.add('bg-red-600', 'text-white'); } else { btn.classList.add('bg-gray-700', 'hover:bg-gray-600'); } btn.onclick = () => { activeObstacleIndex = index; updateUI(); redraw(); }; obstacleListDiv.appendChild(btn); }); activeObstacleControls.innerHTML = ''; if (activeObstacleIndex !== -1) { activeObstacleControls.classList.remove('hidden'); const obs = obstacles[activeObstacleIndex]; if (obs.shape === 'ellipse') { activeObstacleControls.innerHTML = ` <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">中心 X:</label><input type="number" step="0.1" value="${obs.x.toFixed(2)}" onchange="updateObstacleProp(${activeObstacleIndex}, 'x', this.value)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">中心 Y:</label><input type="number" step="0.1" value="${obs.y.toFixed(2)}" onchange="updateObstacleProp(${activeObstacleIndex}, 'y', this.value)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">幅:</label><input type="number" step="0.1" min="0.1" value="${(obs.radiusX * 2).toFixed(2)}" onchange="updateObstacleProp(${activeObstacleIndex}, 'radiusX', parseFloat(this.value)/2)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">高さ:</label><input type="number" step="0.1" min="0.1" value="${(obs.radiusY * 2).toFixed(2)}" onchange="updateObstacleProp(${activeObstacleIndex}, 'radiusY', parseFloat(this.value)/2)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> `; } else { obs.vertices.forEach((v, i) => { activeObstacleControls.innerHTML += ` <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">頂点${i+1} X:</label><input type="number" step="0.1" value="${v.x.toFixed(2)}" onchange="updateObstacleVertex(${activeObstacleIndex}, ${i}, 'x', this.value)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> <div class="flex items-center space-x-2"><label class="text-sm text-gray-400 w-16">頂点${i+1} Y:</label><input type="number" step="0.1" value="${v.y.toFixed(2)}" onchange="updateObstacleVertex(${activeObstacleIndex}, ${i}, 'y', this.value)" class="w-full bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-sm text-center"></div> `; }); } activeObstacleControls.innerHTML += `<button onclick="removeActiveObstacle()" class="w-full bg-red-700 hover:bg-red-600 text-white px-4 py-2 text-sm font-semibold rounded-md transition-colors duration-200 mt-2">選択中の障害物を削除</button>`; } else { activeObstacleControls.classList.add('hidden'); } };
+        function updateObstacleProp(index, prop, value) { if(obstacles[index]) { obstacles[index][prop] = parseFloat(value); redraw(); } }
+        function updateObstacleVertex(obsIndex, vertexIndex, axis, value) { if(obstacles[obsIndex] && obstacles[obsIndex].vertices[vertexIndex]) { obstacles[obsIndex].vertices[vertexIndex][axis] = parseFloat(value); redraw(); } }
+        function removeActiveObstacle() { if (activeObstacleIndex !== -1) { obstacles.splice(activeObstacleIndex, 1); activeObstacleIndex = -1; updateUI(); redraw(); } }
+
+        function updateUI() { /* ... */ }
+        updateUI = () => { updateCurveListUI(); updateObstacleListUI(); const activeCurve = curves[activeCurveIndex]; if (!activeCurve) { pointCountSpan.textContent = '0'; pointCoordsContainer.innerHTML = ''; deformationContainer.classList.add('hidden'); return; }; deformationContainer.classList.remove('hidden'); pointCountSpan.textContent = activeCurve.points.length; degreeLabel.textContent = activeCurve.degree; degreeSlider.value = activeCurve.degree; degreeSlider.max = Math.max(2, activeCurve.points.length); const def = activeCurve.deformation; saSlider.value = def.saP * 100; sbSlider.value = def.sbP * 100; scSlider.value = def.scP * 100; ddmSlider.value = def.ddm; saLabel.textContent = `${Math.round(def.saP * 100)}%`; sbLabel.textContent = `${Math.round(def.sbP * 100)}%`; scLabel.textContent = `${Math.round(def.scP * 100)}%`; ddmLabel.textContent = `${def.ddm.toFixed(1)}`; if (activeCurve.type === 'bezier') { bezierBtn.classList.add('bg-indigo-500', 'text-white'); bezierBtn.classList.remove('bg-gray-700', 'text-gray-300'); bsplineBtn.classList.add('bg-gray-700', 'text-gray-300'); bsplineBtn.classList.remove('bg-indigo-500', 'text-white'); bsplineDegreeContainer.classList.add('hidden'); } else { bsplineBtn.classList.add('bg-indigo-500', 'text-white'); bsplineBtn.classList.remove('bg-gray-700', 'text-gray-300'); bezierBtn.classList.add('bg-gray-700', 'text-gray-300'); bezierBtn.classList.remove('bg-indigo-500', 'text-white'); bsplineDegreeContainer.classList.remove('hidden'); } updatePointCoordsUI(); showControlsToggle.checked = showControls; showDeformedOnlyToggle.checked = showDeformedOnly; showDeformationPointsToggle.checked = showDeformationPoints; showControlsToggle.disabled = showDeformedOnly; showDeformationPointsToggle.disabled = showDeformedOnly; simulationModeToggle.checked = simulationMode; progressSlider.value = simulationProgress * 1000; progressLabel.textContent = `${(simulationProgress * 100).toFixed(0)}%`; editorControls.style.display = simulationMode ? 'none' : 'block'; simulationControls.style.display = simulationMode ? 'block' : 'none'; };
+
+        function handleDeformationChange() { const activeCurve = curves[activeCurveIndex]; if (!activeCurve) return; let sa = parseInt(saSlider.value) / 100, sb = parseInt(sbSlider.value) / 100, sc = parseInt(scSlider.value) / 100; if (sb <= sa) sb = sa + 0.01; if (sc <= sb) sc = sb + 0.01; sa = Math.min(sa, sb - 0.01); sc = Math.max(sc, sb + 0.01); activeCurve.deformation.saP = Math.max(0, sa); activeCurve.deformation.sbP = Math.min(1, sb); activeCurve.deformation.scP = Math.min(1, sc); activeCurve.deformation.ddm = parseFloat(ddmSlider.value); updateUI(); redraw(); }
+        saSlider.addEventListener('input', handleDeformationChange); sbSlider.addEventListener('input', handleDeformationChange); scSlider.addEventListener('input', handleDeformationChange); ddmSlider.addEventListener('input', handleDeformationChange);
+
+        function triggerRecalculation() { const activeCurve = curves[activeCurveIndex]; if(activeCurve) { precomputeGeometry(activeCurve); updateUI(); redraw(); } }
+        bezierBtn.addEventListener('click', () => { if(curves[activeCurveIndex]) { curves[activeCurveIndex].type = 'bezier'; triggerRecalculation(); } });
+        bsplineBtn.addEventListener('click', () => { if(curves[activeCurveIndex]) { curves[activeCurveIndex].type = 'bspline'; triggerRecalculation(); } });
+        addCurveBtn.addEventListener('click', () => { if (curves.length >= 5) return; const lastCurvePoints = curves[curves.length > 0 ? curves.length - 1 : 0]?.points; const newPoints = lastCurvePoints ? lastCurvePoints.map(p => ({ x: p.x, y: p.y + 0.5 })) : [ { x: 0, y: 6 }, { x: 1, y: 1 }, { x: 5, y: 1 }, { x: 6, y: 6 } ]; curves.push(createNewCurve(newPoints, curves.length)); activeCurveIndex = curves.length - 1; updateUI(); redraw(); });
+        removeCurveBtn.addEventListener('click', () => { if (curves.length > 1) { curves.splice(activeCurveIndex, 1); if (activeCurveIndex >= curves.length) { activeCurveIndex = curves.length - 1; } updateUI(); redraw(); } });
+        addPointBtn.addEventListener('click', () => { const activeCurve = curves[activeCurveIndex]; if (activeCurve && activeCurve.points.length < 10) { const lastPoint = activeCurve.points[activeCurve.points.length - 1]; activeCurve.points.push({ x: lastPoint.x + 0.5, y: lastPoint.y - 0.3 }); triggerRecalculation(); } });
+        removePointBtn.addEventListener('click', () => { const activeCurve = curves[activeCurveIndex]; if (activeCurve && activeCurve.points.length > 2) { activeCurve.points.pop(); if (activeCurve.degree > activeCurve.points.length) { activeCurve.degree = activeCurve.points.length; } triggerRecalculation(); } });
+        resetBtn.addEventListener('click', initialize);
+        degreeSlider.addEventListener('input', (e) => { if (curves[activeCurveIndex]) { curves[activeCurveIndex].degree = parseInt(e.target.value); triggerRecalculation(); } });
+        syncCurvesBtn.addEventListener('click', () => { if (curves.length < 2) return; const masterCurve = curves[0]; for (let i = 1; i < curves.length; i++) { curves[i].points = masterCurve.points.map(p => ({ ...p })); precomputeGeometry(curves[i]); } updateUI(); redraw(); });
+        syncDeformationBtn.addEventListener('click', () => { if (curves.length < 2) return; const masterDeformation = curves[0].deformation; for (let i = 1; i < curves.length; i++) { curves[i].deformation = { ...masterDeformation }; } updateUI(); redraw(); });
+        showControlsToggle.addEventListener('change', (e) => { showControls = e.target.checked; redraw(); });
+        showDeformedOnlyToggle.addEventListener('change', (e) => { showDeformedOnly = e.target.checked; if (showDeformedOnly) { showControls = false; showDeformationPoints = false; } else { showControls = true; showDeformationPoints = true; } updateUI(); redraw(); });
+        showDeformationPointsToggle.addEventListener('change', (e) => { showDeformationPoints = e.target.checked; redraw(); });
+        simulationModeToggle.addEventListener('change', (e) => { simulationMode = e.target.checked; updateUI(); redraw(); });
+        progressSlider.addEventListener('input', (e) => { simulationProgress = parseInt(e.target.value) / 1000; updateUI(); redraw(); });
+        
+        // --- ファイル操作 ---
+        saveBtn.addEventListener('click', () => {
+            const state = {
+                curves: curves.map(c => ({
+                    points: c.points, type: c.type, degree: c.degree,
+                    deformation: c.deformation
+                })),
+                obstacles: obstacles,
+                view: view
+            };
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(state, null, 2));
+            const downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            downloadAnchorNode.setAttribute("download", "curve_scene.json");
+            document.body.appendChild(downloadAnchorNode);
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+        });
+
+        loadFile.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const state = JSON.parse(e.target.result);
+                    if (state && state.curves && state.obstacles && state.view) {
+                        curves = [];
+                        state.curves.forEach((c, i) => {
+                            const newCurve = createNewCurve(c.points, i);
+                            newCurve.type = c.type;
+                            newCurve.degree = c.degree;
+                            newCurve.deformation = c.deformation;
+                            precomputeGeometry(newCurve);
+                            curves.push(newCurve);
+                        });
+                        obstacles = state.obstacles;
+                        view = state.view;
+                        activeCurveIndex = 0;
+                        activeObstacleIndex = -1;
+                        updateUI();
+                        redraw();
+                    } else {
+                        alert("無効なファイル形式です。");
+                    }
+                } catch (err) {
+                    alert("ファイルの読み込みに失敗しました: " + err.message);
+                }
+            };
+            reader.readAsText(file);
+            loadFile.value = '';
+        });
+
+        // --- 障害物イベントハンドラ ---
+        function addObstacle(shape) {
+            const center = canvasToWorld({x: canvas.width / 2, y: canvas.height / 2});
+            let newObs;
+            if(shape === 'ellipse') {
+                newObs = { shape, x: center.x, y: center.y, radiusX: 0.5, radiusY: 0.5 };
+            } else if (shape === 'quadrilateral') {
+                newObs = { shape, vertices: [
+                    {x: center.x - 0.5, y: center.y - 0.5}, {x: center.x + 0.5, y: center.y - 0.5},
+                    {x: center.x + 0.5, y: center.y + 0.5}, {x: center.x - 0.5, y: center.y + 0.5}
+                ]};
+            } else { // triangle
+                newObs = { shape, vertices: [
+                    {x: center.x, y: center.y + 0.5},
+                    {x: center.x - 0.5, y: center.y - 0.5},
+                    {x: center.x + 0.5, y: center.y - 0.5}
+                ]};
+            }
+            obstacles.push(newObs);
+            activeObstacleIndex = obstacles.length - 1;
+            updateUI();
+            redraw();
+        }
+        addEllipseBtn.addEventListener('click', () => addObstacle('ellipse'));
+        addQuadBtn.addEventListener('click', () => addObstacle('quadrilateral'));
+        addTriangleBtn.addEventListener('click', () => addObstacle('triangle'));
+        
+        // --- マウス/タッチ操作 ---
+        getEventPosition = (event) => { const rect = canvas.getBoundingClientRect(); const touch = event.touches ? event.touches[0] : event; return { x: (touch.clientX - rect.left), y: (touch.clientY - rect.top) }; };
+        function isPointOnCurve(pos, curve) { if (!curve || !curve.geometry) return false; const hitThreshold = 10; for (const p of curve.geometry.lookup) { const deformedWorldP = getDeformedPoint(p.q, curve); const canvasP = worldToCanvas(deformedWorldP); const dx = pos.x * (window.devicePixelRatio || 1) - canvasP.x; const dy = pos.y * (window.devicePixelRatio || 1) - canvasP.y; if (dx * dx + dy * dy < hitThreshold * hitThreshold * (window.devicePixelRatio || 1)) return true; } return false; }
+        function isPointInPolygon(point, polygon) { let isInside = false; for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) { const xi = polygon[i].x, yi = polygon[i].y; const xj = polygon[j].x, yj = polygon[j].y; const intersect = ((yi > point.y) !== (yj > point.y)) && (point.x < (xj - xi) * (point.y - yi) / (yj - yi) + xi); if (intersect) isInside = !isInside; } return isInside; }
+        function isPointOnObstacle(canvasPos, obs) { if (obs.shape === 'ellipse') { const center = worldToCanvas({x: obs.x, y: obs.y}); const rx = obs.radiusX * view.scale; const ry = obs.radiusY * view.scale; const dx = canvasPos.x - center.x; const dy = canvasPos.y - center.y; return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1; } else { const canvasVertices = obs.vertices.map(v => worldToCanvas(v)); return isPointInPolygon(canvasPos, canvasVertices); } }
+        
+        function handleCursor(event) {
+            if (simulationMode) { canvas.style.cursor = 'default'; return; }
+            const pos = getEventPosition(event);
+            const canvasPos = {x: pos.x * (window.devicePixelRatio || 1), y: pos.y * (window.devicePixelRatio || 1)};
+            
+            if (activeObstacleIndex !== -1 && obstacles[activeObstacleIndex]) {
+                const obs = obstacles[activeObstacleIndex];
+                 if (obs.shape === 'ellipse') {
+                    const center = worldToCanvas({x: obs.x, y: obs.y});
+                    const rx = obs.radiusX * view.scale;
+                    const ry = obs.radiusY * view.scale;
+                    const dx = canvasPos.x - center.x;
+                    const dy = canvasPos.y - center.y;
+                    const angle = Math.atan2(dy, dx);
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if (Math.abs(dist - Math.sqrt(Math.pow(rx*Math.cos(angle), 2) + Math.pow(ry*Math.sin(angle), 2))) < 10) {
+                        canvas.style.cursor = 'move';
+                        return;
+                    }
+                } else if (obs.vertices) {
+                    const canvasVertices = obs.vertices.map(v => worldToCanvas(v));
+                    for(let i=0; i<canvasVertices.length; i++) {
+                        const p1 = canvasVertices[i];
+                        const p2 = canvasVertices[(i + 1) % canvasVertices.length];
+                        const dx = p2.x - p1.x, dy = p2.y - p1.y;
+                        const len = Math.sqrt(dx * dx + dy * dy);
+                        const dist = Math.abs((canvasPos.x - p1.x) * dy - (canvasPos.y - p1.y) * dx) / len;
+                        if (dist < 10) {
+                            const dot = (canvasPos.x - p1.x) * dx + (canvasPos.y - p1.y) * dy;
+                            if (dot > 0 && dot < len*len) {
+                                const angle = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI);
+                                if (angle < 22.5 || angle > 157.5) canvas.style.cursor = 'ew-resize';
+                                else if (angle > 67.5 && angle < 112.5) canvas.style.cursor = 'ns-resize';
+                                else canvas.style.cursor = 'pointer';
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+
+            if (activeObstacleIndex !== -1 && obstacles[activeObstacleIndex].vertices && showControls) { for (const v of obstacles[activeObstacleIndex].vertices) { const canvasV = worldToCanvas(v); const dx = canvasV.x - canvasPos.x; const dy = canvasV.y - canvasPos.y; if (dx * dx + dy * dy < Math.pow(10 * (window.devicePixelRatio || 1), 2)) { canvas.style.cursor = 'grab'; return; } } } for (let i = 0; i < obstacles.length; i++) { if (isPointOnObstacle(canvasPos, obstacles[i])) { canvas.style.cursor = 'grab'; return; } } const activeCurve = curves[activeCurveIndex]; if (!activeCurve || showDeformedOnly) { canvas.style.cursor = 'default'; return; } if (showControls) { for (const p of activeCurve.points) { const canvasP = worldToCanvas(p); const dx = canvasP.x - canvasPos.x; const dy = canvasP.y - canvasPos.y; if (dx * dx + dy * dy < Math.pow(12 * (window.devicePixelRatio || 1), 2)) { canvas.style.cursor = 'grab'; return; } } } if (isPointOnCurve(pos, activeCurve)) { canvas.style.cursor = 'move'; return; } canvas.style.cursor = 'default'; }
+        
+        function onDown(event) {
+            event.preventDefault();
+            if (simulationMode) return;
+            const pos = getEventPosition(event);
+            const canvasPos = {x: pos.x * (window.devicePixelRatio || 1), y: pos.y * (window.devicePixelRatio || 1)};
+            
+            // Obstacle vertex drag check
+            if (activeObstacleIndex !== -1 && obstacles[activeObstacleIndex].vertices && showControls) {
+                 for (let i = 0; i < obstacles[activeObstacleIndex].vertices.length; i++) {
+                    const v = worldToCanvas(obstacles[activeObstacleIndex].vertices[i]);
+                    const dx = v.x - canvasPos.x;
+                    const dy = v.y - canvasPos.y;
+                    if (dx * dx + dy * dy < Math.pow(10 * (window.devicePixelRatio || 1), 2)) {
+                        draggingVertexIndex = i;
+                        canvas.style.cursor = 'grabbing';
+                        redraw();
+                        return;
+                    }
+                }
+            }
+            
+            // Obstacle body/edge drag check
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                if (isPointOnObstacle(canvasPos, obs)) {
+                    activeObstacleIndex = i;
+                    
+                    // Check for edge resize first
+                    if (obs.shape === 'ellipse') {
+                        const center = worldToCanvas({x: obs.x, y: obs.y});
+                        const rx = obs.radiusX * view.scale;
+                        const ry = obs.radiusY * view.scale;
+                        const dx = canvasPos.x - center.x;
+                        const dy = canvasPos.y - center.y;
+                        const angle = Math.atan2(dy, dx);
+                        const dist = Math.sqrt(dx*dx + dy*dy);
+                        if (Math.abs(dist - Math.sqrt(Math.pow(rx*Math.cos(angle), 2) + Math.pow(ry*Math.sin(angle), 2))) < 10) {
+                            isResizingObstacle = true;
+                            resizingObstacleInfo = { index: i };
+                            dragStartPos = canvasPos;
+                            initialDragObstacle = {...obs};
+                            canvas.style.cursor = 'grabbing';
+                            updateUI(); redraw(); return;
+                        }
+                    } else if (obs.vertices) {
+                        const canvasVertices = obs.vertices.map(v => worldToCanvas(v));
+                         for(let j=0; j<canvasVertices.length; j++) {
+                            const p1 = canvasVertices[j];
+                            const p2 = canvasVertices[(j + 1) % canvasVertices.length];
+                            const dx = p2.x - p1.x, dy = p2.y - p1.y;
+                            const len = Math.sqrt(dx * dx + dy * dy);
+                            const dist = Math.abs((canvasPos.x - p1.x) * dy - (canvasPos.y - p1.y) * dx) / len;
+                            if (dist < 10) {
+                                const dot = (canvasPos.x - p1.x) * dx + (canvasPos.y - p1.y) * dy;
+                                if (dot > 0 && dot < len*len) {
+                                    isResizingObstacle = true;
+                                    resizingObstacleInfo = { index: i, edgeIndex: j };
+                                    dragStartPos = canvasPos;
+                                    initialDragObstacle = { vertices: obs.vertices.map(v => ({...v})) };
+                                    canvas.style.cursor = 'grabbing';
+                                    updateUI(); redraw(); return;
+                                }
+                            }
+                        }
+                    }
+                    
+                    isDraggingObstacle = true;
+                    dragStartPos = canvasPos;
+                    if (obs.vertices) { initialDragObstacle = { vertices: obs.vertices.map(v => ({...v})) }; } 
+                    else { initialDragObstacle = { ...obs }; }
+                    canvas.style.cursor = 'grabbing';
+                    updateUI();
+                    redraw();
+                    return;
+                }
+            }
+
+            const activeCurve = curves[activeCurveIndex];
+            if (!activeCurve) { isPanning = true; dragStartPos = canvasPos; return; }
+            
+            if (showControls && !showDeformedOnly) {
+                for (let i = 0; i < activeCurve.points.length; i++) {
+                    const p = worldToCanvas(activeCurve.points[i]);
+                    const dx = p.x - canvasPos.x;
+                    const dy = p.y - canvasPos.y;
+                    if (dx * dx + dy * dy < Math.pow(12 * (window.devicePixelRatio || 1), 2)) {
+                        draggingPointIndex = i;
+                        canvas.style.cursor = 'grabbing';
+                        redraw();
+                        return;
+                    }
+                }
+            }
+            
+            if (isPointOnCurve(pos, activeCurve)) {
+                isDraggingCurve = true;
+                dragStartPos = canvasPos;
+                initialDragPoints = activeCurve.points.map(p => ({ ...p }));
+                canvas.style.cursor = 'grabbing';
+                redraw();
+                return;
+            }
+            
+            isPanning = true;
+            dragStartPos = canvasPos;
+        };
+
+        function onMove(event) {
+            if (draggingPointIndex === -1 && !isDraggingCurve && !isPanning && !isDraggingObstacle && draggingVertexIndex === -1 && !isResizingObstacle) return;
+            event.preventDefault();
+            const pos = getEventPosition(event);
+            const canvasPos = {x: pos.x * (window.devicePixelRatio || 1), y: pos.y * (window.devicePixelRatio || 1)};
+            
+            if (isResizingObstacle) {
+                const obs = obstacles[resizingObstacleInfo.index];
+                const worldPos = canvasToWorld(canvasPos);
+                if (obs.shape === 'quadrilateral') {
+                    const edgeIndex = resizingObstacleInfo.edgeIndex;
+                    const initialVertices = initialDragObstacle.vertices;
+                    const v1 = initialVertices[edgeIndex];
+                    const v2 = initialVertices[(edgeIndex + 1) % 4];
+                    const edgeVec = { x: v2.x - v1.x, y: v2.y - v1.y };
+                    const normal = { x: -edgeVec.y, y: edgeVec.x };
+                    const startWorldPos = canvasToWorld(dragStartPos);
+                    const moveVec = { x: worldPos.x - startWorldPos.x, y: worldPos.y - startWorldPos.y };
+                    const proj = (moveVec.x * normal.x + moveVec.y * normal.y) / (normal.x * normal.x + normal.y * normal.y);
+                    obs.vertices[edgeIndex].x = initialVertices[edgeIndex].x + proj * normal.x;
+                    obs.vertices[edgeIndex].y = initialVertices[edgeIndex].y + proj * normal.y;
+                    obs.vertices[(edgeIndex + 1) % 4].x = initialVertices[(edgeIndex + 1) % 4].x + proj * normal.x;
+                    obs.vertices[(edgeIndex + 1) % 4].y = initialVertices[(edgeIndex + 1) % 4].y + proj * normal.y;
+                } else { 
+                    const center = (obs.shape === 'ellipse') ? 
+                        {x: initialDragObstacle.x, y: initialDragObstacle.y} : 
+                        {
+                            x: initialDragObstacle.vertices.reduce((sum, v) => sum + v.x, 0) / initialDragObstacle.vertices.length,
+                            y: initialDragObstacle.vertices.reduce((sum, v) => sum + v.y, 0) / initialDragObstacle.vertices.length
+                        };
+                    const startWorldPos = canvasToWorld(dragStartPos);
+                    const startWorldDist = Math.hypot(startWorldPos.x - center.x, startWorldPos.y - center.y);
+                    const currentWorldDist = Math.hypot(worldPos.x - center.x, worldPos.y - center.y);
+                    if (startWorldDist > 0.01) {
+                        const scale = currentWorldDist / startWorldDist;
+                        if (obs.shape === 'ellipse') {
+                            obs.radiusX = initialDragObstacle.radiusX * scale;
+                            obs.radiusY = initialDragObstacle.radiusY * scale;
+                        } else {
+                            obs.vertices = initialDragObstacle.vertices.map(v => ({
+                                x: center.x + (v.x - center.x) * scale,
+                                y: center.y + (v.y - center.y) * scale
+                            }));
+                        }
+                    }
+                }
+                updateObstacleListUI();
+
+            } else if(draggingVertexIndex !== -1) {
+                obstacles[activeObstacleIndex].vertices[draggingVertexIndex] = canvasToWorld(canvasPos);
+                updateObstacleListUI();
+            } else if(isDraggingObstacle) {
+                const worldPos = canvasToWorld(canvasPos);
+                const startWorldPos = canvasToWorld(dragStartPos);
+                const dx = worldPos.x - startWorldPos.x;
+                const dy = worldPos.y - startWorldPos.y;
+                const obs = obstacles[activeObstacleIndex];
+                if (obs.shape === 'ellipse') {
+                    obs.x = initialDragObstacle.x + dx;
+                    obs.y = initialDragObstacle.y + dy;
+                } else {
+                    obs.vertices = initialDragObstacle.vertices.map(v => ({ x: v.x + dx, y: v.y + dy }));
+                }
+                updateObstacleListUI();
+            } else if (draggingPointIndex !== -1) {
+                curves[activeCurveIndex].points[draggingPointIndex] = canvasToWorld(canvasPos);
+                precomputeGeometry(curves[activeCurveIndex]);
+                updatePointCoordsUI();
+            } else if (isDraggingCurve) {
+                const dx = canvasPos.x - dragStartPos.x;
+                const dy = canvasPos.y - dragStartPos.y;
+                curves[activeCurveIndex].points = initialDragPoints.map(p => {
+                    const initialCanvasP = worldToCanvas(p);
+                    return canvasToWorld({x: initialCanvasP.x + dx, y: initialCanvasP.y + dy});
+                });
+                precomputeGeometry(curves[activeCurveIndex]);
+                updatePointCoordsUI();
+            } else if (isPanning) {
+                const dx = canvasPos.x - dragStartPos.x;
+                const dy = canvasPos.y - dragStartPos.y;
+                view.panX -= dx / view.scale;
+                view.panY += dy / view.scale;
+                dragStartPos = canvasPos;
+            }
+            redraw();
+        };
+
+        function onUp(event) {
+            const anythingWasDragged = draggingPointIndex !== -1 || isDraggingCurve || isPanning || isDraggingObstacle || draggingVertexIndex !== -1 || isResizingObstacle;
+            if (anythingWasDragged) {
+                draggingPointIndex = -1;
+                draggingVertexIndex = -1;
+                isDraggingCurve = false;
+                isPanning = false;
+                isDraggingObstacle = false;
+                isResizingObstacle = false;
+                handleCursor(event);
+                redraw();
+            }
+        };
+
+        canvas.addEventListener('wheel', (event) => {
+            event.preventDefault();
+            const pos = getEventPosition(event);
+            const canvasPos = {x: pos.x * (window.devicePixelRatio || 1), y: pos.y * (window.devicePixelRatio || 1)};
+            const worldPosBeforeZoom = canvasToWorld(canvasPos);
+            const zoomFactor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+            const newScale = view.scale * zoomFactor;
+            if (newScale < 5 || newScale > 1000) return;
+            view.scale = newScale;
+            const worldPosAfterZoom = canvasToWorld(canvasPos);
+            view.panX += worldPosBeforeZoom.x - worldPosAfterZoom.x;
+            view.panY += worldPosBeforeZoom.y - worldPosAfterZoom.y;
+            redraw();
+        });
+
+        canvas.addEventListener('mousedown', onDown);
+        canvas.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+        canvas.addEventListener('touchstart', onDown, { passive: false });
+        canvas.addEventListener('touchmove', onMove, { passive: false });
+        document.addEventListener('touchend', onUp);
+        canvas.addEventListener('mousemove', handleCursor);
+
+        // リサイズ処理
+        function resizeCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            redraw();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        
+        // 初期化
+        window.addEventListener('load', () => {
+            requestAnimationFrame(() => {
+                resizeCanvas();
+                initialize();
+            });
+        });
+    </script>
+</body>
+</html>
